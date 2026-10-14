@@ -5,6 +5,8 @@
 // fichier, puisque les deux exports (Flight Tracker / Notion) n'ont
 // aucun identifiant commun.
 
+import { normalizeFlightNumber, flightKey as matchKey } from './flightNumber.js';
+
 const MONTHS = {
   january: 1, february: 2, march: 3, april: 4, may: 5, june: 6,
   july: 7, august: 8, september: 9, october: 10, november: 11, december: 12,
@@ -163,11 +165,11 @@ export function parseNotionCSV(text, filename) {
 
   const out = [];
   for (const row of rows) {
-    const flightNumber = clean(row[flightKey])?.toUpperCase();
+    const flightNumber = normalizeFlightNumber(clean(row[flightKey]));
     const date = parseNotionDate(row[dateKey]);
     if (!flightNumber || !date) continue;
 
-    const rec = { key: `${flightNumber}|${date}`, flightNumber, date, sourceFile: filename };
+    const rec = { key: matchKey(flightNumber, date), flightNumber, date, sourceFile: filename };
     rec.registration = stripNotionLink(row[registrationKey]);
     rec.depAirport = stripNotionLink(row[depAirportKey]);
     rec.arrAirport = stripNotionLink(row[arrAirportKey]);

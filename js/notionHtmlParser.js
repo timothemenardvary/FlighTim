@@ -9,6 +9,8 @@
 // 17:45" ou "19/04/2026 5:45 PM" selon la vue), chaque page HTML porte la
 // date dans un attribut <time datetime="2026-08-05"> non ambigu.
 
+import { normalizeFlightNumber, flightKey } from './flightNumber.js';
+
 // Résout un chemin relatif (tel qu'écrit dans un <img src="...">) par
 // rapport au chemin (webkitRelativePath) du fichier .html qui le référence,
 // pour retrouver le File correspondant dans la sélection de dossier.
@@ -31,7 +33,8 @@ export function parseNotionFlightPage(html, filename) {
   const article = doc.querySelector('article.page');
   if (!article) return null;
 
-  const flightNumber = article.querySelector('h1.page-title')?.textContent?.trim()?.toUpperCase();
+  // Titre "AF1141", mais parfois "AFR1141 - 20261004" : cf normalizeFlightNumber.
+  const flightNumber = normalizeFlightNumber(article.querySelector('h1.page-title')?.textContent);
   if (!flightNumber) return null;
 
   let date = null;
@@ -60,7 +63,7 @@ export function parseNotionFlightPage(html, filename) {
   const flightPlanName = flightPlanLink?.textContent?.trim() || null;
 
   return {
-    key: `${flightNumber}|${date}`,
+    key: flightKey(flightNumber, date),
     notes: notes || null,
     photoPaths,
     flightPlanPath,

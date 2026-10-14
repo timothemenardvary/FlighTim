@@ -3,6 +3,7 @@ import { parseFlightAwareJSON } from './flightAwareParser.js';
 import { parseNotionCSV } from './notionParser.js';
 import { parseNotionFlightPage, resolveRelativePath } from './notionHtmlParser.js';
 import * as db from './db.js';
+import { flightKey, normalizeFlightNumber } from './flightNumber.js';
 import { createMap, drawFlightPath, drawGreatCircle, fitToLayers, endpointDot, createPlaneMarker } from './mapView.js';
 import { lookupAirport, continentFor, averageCoordFor } from './airports.js';
 import { WORLD_VIEWBOX, WORLD_LAND_SVG, VISITED_COUNTRY_PATHS, projectLonLat } from './worldGeo.js';
@@ -17,7 +18,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs/pdf.worker.min.js';
 // la dernière version (utile sur iOS où le service worker peut mettre du
 // temps à se mettre à jour) — à faire évoluer en même temps que CACHE_NAME
 // dans sw.js, les deux ne sont pas lus depuis une source commune.
-const APP_VERSION = 'v31';
+const APP_VERSION = 'v32';
 
 const viewRoot = document.getElementById('view-root');
 const headerTitle = document.getElementById('header-title');
@@ -69,7 +70,7 @@ let flightPlanPage = 1; // page actuellement affichée du plan de vol
 let flightPlanResizeHandler = null; // listener resize (réajuste la page au redimensionnement/rotation), à retirer au prochain rendu
 
 function notionKeyFor(flight) {
-  return `${(flight.flightNumber || '').toUpperCase()}|${flight.date || ''}`;
+  return flightKey(flight.flightNumber, flight.date);
 }
 
 function nFor(flight) {
@@ -1899,7 +1900,7 @@ async function handleFileSelection(allFiles) {
     // vol + date (comme pour Notion, cf. notionKeyFor) et on ne garde que
     // l'entrée FlightAware JSON, y compris si l'autre a été importée lors
     // d'une session précédente.
-    const traceKeyFor = (f) => `${(f.flightNumber || '').toUpperCase()}|${f.date || ''}`;
+    const traceKeyFor = (f) => flightKey(f.flightNumber, f.date);
     const allCandidates = [...flights, ...toStore];
     const richKeys = new Set(
       allCandidates.filter((f) => f.source === 'flightaware-json').map(traceKeyFor)
@@ -2007,14 +2008,39 @@ async function handleFileSelection(allFiles) {
 
 // ---------- Init ----------
 
+// Les lignes Notion importées avant la normalisation des numéros de vol
+// (cf flightNumber.js) sont stockées sous leur ancienne clé ("AFR1141|...") :
+// on les ré-indexe une fois en base. Si un réimport a déjà créé la ligne
+// sous la bonne clé, c'est elle qu'on garde.
+async function loadNotionRecords() {
+  const records = await db.getAllNotionFlights();
+  const byKey = new Map(records.map((r) => [r.key, r]));
+  const staleKeys = [];
+  const migrated = [];
+  for (const r of records) {
+    const key = flightKey(r.flightNumber, r.date);
+    if (r.key === key) continue;
+    staleKeys.push(r.key);
+    byKey.delete(r.key);
+    if (byKey.has(key)) continue;
+    const fixed = { ...r, key, flightNumber: normalizeFlightNumber(r.flightNumber) };
+    byKey.set(key, fixed);
+    migrated.push(fixed);
+  }
+  if (staleKeys.length) {
+    await db.deleteNotionFlights(staleKeys);
+    if (migrated.length) await db.putNotionFlights(migrated);
+  }
+  return byKey;
+}
+
 async function init() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch((err) => console.warn('SW registration failed', err));
   }
   flights = await db.getAllFlights();
   flights.sort(flightSortCompare);
-  const notionRecords = await db.getAllNotionFlights();
-  notionByKey = new Map(notionRecords.map((r) => [r.key, r]));
+  notionByKey = await loadNotionRecords();
   render();
 }
 

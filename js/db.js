@@ -75,6 +75,12 @@ export async function putNotionFlights(records) {
   });
 }
 
+export async function deleteNotionFlights(keys) {
+  return withStore('notionFlights', 'readwrite', (store) => {
+    for (const key of keys) store.delete(key);
+  });
+}
+
 export async function clearNotionFlights() {
   return withStore('notionFlights', 'readwrite', (store) => store.clear());
 }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'flightim-v31';
+const CACHE_NAME = 'flightim-v32';
 const APP_SHELL = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const APP_SHELL = [
   './js/flightAwareParser.js',
   './js/notionParser.js',
   './js/notionHtmlParser.js',
+  './js/flightNumber.js',
   './js/mapView.js',
   './js/airports.js',
   './js/worldGeo.js',
