@@ -1,5 +1,6 @@
 import { parseKML, haversineKm } from './kmlParser.js';
 import { parseFlightAwareJSON } from './flightAwareParser.js';
+import { parseFR24JSON } from './fr24Parser.js';
 import { parseNotionCSV } from './notionParser.js';
 import { parseNotionFlightPage, resolveRelativePath } from './notionHtmlParser.js';
 import * as db from './db.js';
@@ -18,7 +19,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs/pdf.worker.min.js';
 // la dernière version (utile sur iOS où le service worker peut mettre du
 // temps à se mettre à jour) — à faire évoluer en même temps que CACHE_NAME
 // dans sw.js, les deux ne sont pas lus depuis une source commune.
-const APP_VERSION = 'v32';
+const APP_VERSION = 'v33';
 
 const viewRoot = document.getElementById('view-root');
 const headerTitle = document.getElementById('header-title');
@@ -743,7 +744,7 @@ function renderFlightDetail(id) {
       <div class="aircraft-photo-dots" id="aircraft-photo-dots">
         ${photos.map((_, i) => `<button type="button" class="dot${i === 0 ? ' active' : ''}" data-idx="${i}" aria-label="Photo ${i + 1}"></button>`).join('')}
       </div>` : ''}
-      ${photos[0].kind === 'flightaware' ? '<span class="aircraft-photo-credit">Photo : FlightAware</span>' : ''}
+      ${photos[0].kind === 'flightaware' ? `<span class="aircraft-photo-credit">Photo : ${escapeHtml(f.photoCredit || 'FlightAware')}</span>` : ''}
     </div>` : ''}
 
     <div class="stat-grid">
@@ -1882,7 +1883,7 @@ async function handleFileSelection(allFiles) {
     try {
       const text = await file.text();
       const parsed = /\.json$/i.test(file.name)
-        ? parseFlightAwareJSON(text, file.name)
+        ? parseFR24JSON(text, file.name) ?? parseFlightAwareJSON(text, file.name)
         : parseKML(text, file.name);
       toStore.push(parsed);
       newStamps[stampKey] = { size: file.size, lastModified: file.lastModified };
@@ -1893,27 +1894,40 @@ async function handleFileSelection(allFiles) {
   }
 
   if (toStore.length) {
-    // Le raccourci FlightAware peut exporter le .kml (pauvre) et le .json
-    // (riche) d'un même vol sous des noms de fichiers différents (le .json
-    // inclut la date, pas le .kml) : on ne peut donc pas dédupliquer sur le
-    // nom de fichier. On identifie plutôt les vols en double par numéro de
-    // vol + date (comme pour Notion, cf. notionKeyFor) et on ne garde que
-    // l'entrée FlightAware JSON, y compris si l'autre a été importée lors
-    // d'une session précédente.
+    // Un même vol peut arriver par plusieurs sources (KML et JSON FlightAware,
+    // JSON Flightradar24...) sous des noms de fichiers différents : on ne peut
+    // donc pas dédupliquer sur le nom de fichier. On identifie plutôt les vols
+    // en double par numéro de vol + date (comme pour Notion, cf. notionKeyFor)
+    // et on ne garde que l'entrée de la source la plus prioritaire, y compris
+    // si l'autre a été importée lors d'une session précédente. Elle est
+    // complétée par les champs que seules les sources écartées connaissent
+    // (horaires programmés, portes, pistes et carburant de FlightAware).
     const traceKeyFor = (f) => flightKey(f.flightNumber, f.date);
     const allCandidates = [...flights, ...toStore];
-    const richKeys = new Set(
-      allCandidates.filter((f) => f.source === 'flightaware-json').map(traceKeyFor)
-    );
-    const idsToDrop = new Set(
-      allCandidates
-        .filter((f) => f.source !== 'flightaware-json' && richKeys.has(traceKeyFor(f)))
-        .map((f) => f.id)
-    );
+    const best = new Map();
+    for (const f of allCandidates) {
+      const cur = best.get(traceKeyFor(f));
+      if (!cur || sourceRank(f) > sourceRank(cur)) best.set(traceKeyFor(f), f);
+    }
+    const dropped = allCandidates
+      .filter((f) => sourceRank(f) < sourceRank(best.get(traceKeyFor(f))))
+      .sort((a, b) => sourceRank(b) - sourceRank(a));
+    const idsToDrop = new Set(dropped.map((f) => f.id));
+    const enriched = new Map();
+    for (const f of dropped) {
+      const keep = best.get(traceKeyFor(f));
+      for (const [k, v] of Object.entries(f)) {
+        if (v != null && keep[k] == null && !UNMERGED_FIELDS.has(k)) {
+          keep[k] = v;
+          enriched.set(keep.id, keep);
+        }
+      }
+    }
 
     const filteredToStore = toStore.filter((f) => !idsToDrop.has(f.id));
+    for (const f of filteredToStore) enriched.delete(f.id);
     if (idsToDrop.size) await db.deleteFlights(idsToDrop);
-    if (filteredToStore.length) await db.putFlights(filteredToStore);
+    if (filteredToStore.length || enriched.size) await db.putFlights([...filteredToStore, ...enriched.values()]);
 
     flights = flights.filter((f) => !idsToDrop.has(f.id));
     for (const f of filteredToStore) {
@@ -2005,6 +2019,15 @@ async function handleFileSelection(allFiles) {
   showToast(summary.join(' — '));
   render();
 }
+
+// Priorité des sources de trace pour un même vol (cf. handleFileSelection) :
+// Flightradar24 JSON, puis FlightAware JSON, puis les KML.
+const SOURCE_RANK = { 'fr24-json': 2, 'flightaware-json': 1 };
+function sourceRank(f) {
+  return SOURCE_RANK[f.source] ?? 0;
+}
+// Champs propres à chaque fichier, jamais recopiés d'une source écartée.
+const UNMERGED_FIELDS = new Set(['id', 'source', 'sourceFile', 'points', 'photoCredit']);
 
 // ---------- Init ----------
 
