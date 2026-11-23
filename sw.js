@@ -1,4 +1,4 @@
-const CACHE_NAME = 'flightim-v33';
+const CACHE_NAME = 'flightim-v34';
 const APP_SHELL = [
   './',
   './index.html',

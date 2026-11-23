@@ -19,7 +19,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs/pdf.worker.min.js';
 // la dernière version (utile sur iOS où le service worker peut mettre du
 // temps à se mettre à jour) — à faire évoluer en même temps que CACHE_NAME
 // dans sw.js, les deux ne sont pas lus depuis une source commune.
-const APP_VERSION = 'v33';
+const APP_VERSION = 'v34';
 
 const viewRoot = document.getElementById('view-root');
 const headerTitle = document.getElementById('header-title');
@@ -34,7 +34,7 @@ function pickFiles({ directory = false } = {}) {
   const input = document.createElement('input');
   input.type = 'file';
   input.multiple = true;
-  input.accept = '.kml,.json,.csv,.html,.htm';
+  input.accept = '.kml,.json,.txt,.csv,.html,.htm';
   if (directory) input.webkitdirectory = true;
   // Hors écran plutôt que display:none (hidden) : certaines versions de
   // WebKit ignorent le .click() programmatique d'un input non affiché.
@@ -1834,7 +1834,9 @@ async function handleFileSelection(allFiles) {
   const isRefresh = pendingRefresh;
   pendingRefresh = false;
 
-  let traceFiles = allFiles.filter((f) => /\.(kml|json)$/i.test(f.name));
+  // Les .txt sont aussi lus : les exports sont parfois enregistrés en texte
+  // ("….kml.txt", "IDC1_19112026.txt") ; leur contenu dit s'il s'agit d'une trace.
+  let traceFiles = allFiles.filter((f) => /\.(kml|json|txt)$/i.test(f.name));
   const csvFiles = allFiles.filter((f) => /\.csv$/i.test(f.name));
   // Pages individuelles d'un export Notion "HTML & Markdown" (une par ligne
   // "Flight History" ayant une note et/ou une photo) : enrichissement
@@ -1849,7 +1851,7 @@ async function handleFileSelection(allFiles) {
   });
 
   if (traceFiles.length === 0 && csvFiles.length === 0 && notionPageFiles.length === 0) {
-    showToast('Aucun fichier .kml, .json, .csv ou .html trouvé dans ce dossier');
+    showToast('Aucun fichier .kml, .json, .txt, .csv ou .html trouvé dans ce dossier');
     return;
   }
 
@@ -1882,7 +1884,12 @@ async function handleFileSelection(allFiles) {
     }
     try {
       const text = await file.text();
-      const parsed = /\.json$/i.test(file.name)
+      const kind = traceKind(file.name, text);
+      if (!kind) { // .txt qui n'est pas une trace : ignoré sans compter d'erreur
+        newStamps[stampKey] = { size: file.size, lastModified: file.lastModified };
+        continue;
+      }
+      const parsed = kind === 'json'
         ? parseFR24JSON(text, file.name) ?? parseFlightAwareJSON(text, file.name)
         : parseKML(text, file.name);
       toStore.push(parsed);
@@ -2018,6 +2025,14 @@ async function handleFileSelection(allFiles) {
   }
   showToast(summary.join(' — '));
   render();
+}
+
+// Format d'un fichier de trace : par l'extension, ou par le contenu pour un .txt.
+function traceKind(name, text) {
+  if (/\.json$/i.test(name)) return 'json';
+  if (/\.kml$/i.test(name)) return 'kml';
+  const start = text.trimStart()[0];
+  return start === '{' ? 'json' : start === '<' ? 'kml' : null;
 }
 
 // Priorité des sources de trace pour un même vol (cf. handleFileSelection) :

@@ -11,6 +11,7 @@ const ICAO_TO_IATA = {
   EJU: 'EC', RYR: 'FR', VLG: 'VY', DLH: 'LH', BAW: 'BA', IBE: 'IB',
   SWR: 'LX', AZA: 'AZ', ITY: 'AZ', TAP: 'TP', DAL: 'DL', UAL: 'UA',
   AAL: 'AA', QTR: 'QR', ETD: 'EY', SIA: 'SQ', CPA: 'CX', THA: 'TG',
+  SEY: 'HM',
 };
 
 export function normalizeFlightNumber(raw) {

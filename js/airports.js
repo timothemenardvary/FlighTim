@@ -84,6 +84,9 @@ const RAW = [
   ['LIRQ', 'FLR', 'Florence', 'Italie', 'Peretola', 43.8100, 11.2051],
   ['KGSP', 'GSP', 'Greenville', 'USA', 'Greenville-Spartanburg', 34.8957, -82.2189],
   ['LGSA', 'CHQ', 'La Canée', 'Grèce', 'Souda', 35.5317, 24.1497],
+  ['FIMP', 'MRU', 'Maurice', 'Maurice', 'Sir Seewoosagur Ramgoolam', -20.4303, 57.6837],
+  ['FSIA', 'SEZ', 'Mahé', 'Seychelles', 'Seychelles International', -4.6743, 55.5218],
+  ['FSDR', 'DES', 'Desroches', 'Seychelles', 'Desroches', -5.6967, 53.6558],
 ];
 
 const BY_CODE = new Map();
@@ -116,6 +119,7 @@ const CONTINENT_BY_COUNTRY = {
   'Inde': 'Asie',
   'Italie': 'Europe',
   'Maroc': 'Afrique',
+  'Maurice': 'Afrique',
   'Norvège': 'Europe',
   'Oman': 'Asie',
   'Panama': 'Amérique du Nord',
@@ -123,6 +127,7 @@ const CONTINENT_BY_COUNTRY = {
   'Portugal': 'Europe',
   'Qatar': 'Asie',
   'Royaume-Uni': 'Europe',
+  'Seychelles': 'Afrique',
   'Singapour': 'Asie',
   'Slovénie': 'Europe',
   'Suisse': 'Europe',

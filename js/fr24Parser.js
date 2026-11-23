@@ -50,8 +50,11 @@ export function parseFR24JSON(text, filename) {
 
   const origin = flight.airport?.origin || {};
   const destination = flight.airport?.destination || {};
+  // Petits vols (ex : Island Development Company) : FR24 n'a ni numéro ni
+  // indicatif, on reprend alors le numéro du nom de fichier
+  // ("IDC1_19112026.txt" -> "IDC1"), seul moyen de rapprocher le vol de Notion.
   const flightNumber = (flight.identification?.number?.default || '').toUpperCase()
-    || filename.replace(/\.[^.]+$/, '');
+    || filename.split(/[_\s.]/)[0].toUpperCase();
 
   const maxAltitude = rawPoints.reduce((m, p) => (p.alt != null && p.alt > m ? p.alt : m), 0);
   const maxSpeed = rawPoints.reduce((m, p) => (p.speed != null && p.speed > m ? p.speed : m), 0);
