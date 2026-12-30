@@ -5,6 +5,7 @@ import { parseNotionCSV } from './notionParser.js';
 import { parseNotionFlightPage, resolveRelativePath } from './notionHtmlParser.js';
 import * as db from './db.js';
 import { flightKey, normalizeFlightNumber } from './flightNumber.js';
+import { canonicalAirline, canonicalAircraft, canonicalRegistration } from './fleet.js';
 import { createMap, drawFlightPath, drawGreatCircle, fitToLayers, endpointDot, createPlaneMarker } from './mapView.js';
 import { lookupAirport, continentFor, averageCoordFor } from './airports.js';
 import { WORLD_VIEWBOX, WORLD_LAND_SVG, VISITED_COUNTRY_PATHS, projectLonLat } from './worldGeo.js';
@@ -19,7 +20,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs/pdf.worker.min.js';
 // la dernière version (utile sur iOS où le service worker peut mettre du
 // temps à se mettre à jour) — à faire évoluer en même temps que CACHE_NAME
 // dans sw.js, les deux ne sont pas lus depuis une source commune.
-const APP_VERSION = 'v34';
+const APP_VERSION = 'v37';
 
 const viewRoot = document.getElementById('view-root');
 const headerTitle = document.getElementById('header-title');
@@ -59,8 +60,8 @@ let mapFilterB = ''; // second aéroport du filtre de route
 let mapFilterViceVersa = true; // avec les deux aéroports choisis, inclure aussi le sens retour
 let currentReplay = null; // replay en cours sur la page détail, à stopper avant de quitter la vue
 let pendingRefresh = false; // le prochain choix de dossier doit d'abord tout effacer (bouton "Rafraîchir")
-let statsSubView = 'flights'; // page Stats : 'flights' ou 'airports'
-let statsYear = 'all'; // filtre année partagé par les deux sous-vues de la page Stats
+let statsSubView = 'flights'; // page Stats : 'flights', 'delays', 'fleet', 'places' ou 'world'
+let statsYear = 'all'; // filtre année partagé par toutes les sous-vues de la page Stats
 let selectedAirport = null; // aéroport choisi dans le détail de la page Stats > Aéroports
 let selectedRoute = null; // route (paire d'aéroports, sens confondu) choisie dans Stats > Routes
 let flightSearchQuery = ''; // texte de la barre de recherche, page Liste des vols
@@ -80,6 +81,19 @@ function nFor(flight) {
 
 function resolveAirport(code) {
   return lookupAirport(code);
+}
+
+// Compagnie / type d'avion / immatriculation d'un vol sous leur nom unique
+// (cf fleet.js), toutes sources confondues : c'est sur ces noms que se font
+// les regroupements des stats et des fiches.
+function airlineOf(f) {
+  return canonicalAirline(f.airline || nFor(f)?.carrier, f.flightNumber);
+}
+function aircraftOf(f) {
+  return canonicalAircraft(f.aircraftCode, f.aircraftType || nFor(f)?.aircraftType);
+}
+function registrationOf(f) {
+  return canonicalRegistration(f.registration || nFor(f)?.registration);
 }
 
 // Un vol présent dans l'export Notion mais sans trace KML correspondante
@@ -108,7 +122,7 @@ function virtualFlightFromNotion(key, n) {
     distanceKm: (dep && arr) ? Math.round(haversineKm(dep.lat, dep.lon, arr.lat, arr.lon)) : null,
     maxAltitude: null,
     maxSpeed: null,
-    aircraftType: null,
+    aircraftType: n.aircraftType || null,
     registration: n.registration || null,
     callsign: null,
     sourceFile: n.sourceFile,
@@ -391,6 +405,7 @@ function setActiveTab(route) {
 }
 
 function render() {
+  factsCache = new WeakMap(); // les données ont pu changer depuis le dernier rendu (import)
   const route = currentRoute();
   setActiveTab(route);
   destroyMap();
@@ -427,8 +442,8 @@ function render() {
 // séparateur utilisé à l'affichage, immatriculation et type d'appareil.
 function flightSearchHaystack(f) {
   const route = `${f.depIata || ''}${f.arrIata || ''}`;
-  const registration = f.registration || nFor(f)?.registration || '';
-  return [f.flightNumber, f.airline, route, registration, f.aircraftType].join(' ').toUpperCase();
+  return [f.flightNumber, f.airline, airlineOf(f)?.name, route, registrationOf(f), f.aircraftType, aircraftOf(f)?.name]
+    .filter(Boolean).join(' ').toUpperCase();
 }
 
 function matchesFlightSearch(f, query) {
@@ -446,7 +461,7 @@ function flightCardHtml(f) {
           <span>${escapeHtml(f.arrIata || '???')}</span>
           <span class="flight-number-badge">${escapeHtml(f.flightNumber)}</span>
         </div>
-        <div class="flight-meta">${fmtDate(f.date)}${f.airline ? ' · ' + escapeHtml(f.airline) : ''}${f.isVirtual ? ' · sans trace GPS' : ''}</div>
+        <div class="flight-meta">${fmtDate(f.date)}${airlineOf(f) ? ' · ' + escapeHtml(airlineOf(f).name) : ''}${f.isVirtual ? ' · sans trace GPS' : ''}</div>
       </div>
       <div class="chevron">&#8250;</div>
     </div>`;
@@ -594,7 +609,12 @@ function renderFlightDetail(id) {
     depTakeoffSched, depTakeoffActual, arrLandingSched, arrLandingActual,
   } = flightGateTimes(f);
   const hasGateTimes = depGateActual != null || arrGateActual != null;
-  const registration = f.registration || n?.registration || null;
+  const registration = registrationOf(f);
+  const airline = airlineOf(f);
+  const aircraft = aircraftOf(f);
+  // Texte le plus précis de la source ("Airbus A320-251N") ; le lien mène à
+  // la fiche du type canonique ("Airbus A320neo").
+  const aircraftLabel = (f.aircraftType || n?.aircraftType || '').replace(/\s*\([^)]*\)\s*/g, ' ').trim() || aircraft?.name;
 
   // Photo(s) perso jointe(s) à ce vol dans Notion (prioritaire, souvenir du
   // vol lui-même) plutôt que la photo générique de l'appareil via
@@ -681,7 +701,7 @@ function renderFlightDetail(id) {
         ${heroTimes}
       </div>
       <div class="hero-middle">
-        <div class="hero-flightnum">${escapeHtml(f.flightNumber)}${f.airline ? ' · <a class="info-link" href="#/airline/' + encodeURIComponent(f.airline) + '">' + escapeHtml(f.airline) + '</a>' : ''}</div>
+        <div class="hero-flightnum">${escapeHtml(f.flightNumber)}${airline ? ' · <a class="info-link" href="#/airline/' + encodeURIComponent(airline.name) + '">' + escapeHtml(airline.name) + '</a>' : ''}</div>
         <div class="hero-line"><span class="dot"></span><span class="line"></span><span class="plane">&#9992;</span><span class="line"></span><span class="dot"></span></div>
         <div class="hero-duration">${duration || '—'}</div>
       </div>
@@ -767,7 +787,7 @@ function renderFlightDetail(id) {
     </div>` : ''}
 
     <div class="info-list">
-      ${f.aircraftType ? infoRowLink('Appareil', f.aircraftType, '#/aircraft-type/' + encodeURIComponent(f.aircraftType)) : infoRow('Appareil', f.aircraftType)}
+      ${aircraft ? infoRowLink('Appareil', aircraftLabel, '#/aircraft-type/' + encodeURIComponent(aircraft.name)) : ''}
       ${registration ? infoRowLink('Immatriculation', registration, '#/aircraft/' + encodeURIComponent(registration)) : ''}
       ${infoRow('Indicatif', f.callsign)}
       ${infoRow('Cabine', n?.cabin)}
@@ -975,11 +995,11 @@ function renderAllMap() {
   const displayFlights = allDisplayFlights.filter((f) => passesAirportFilter(f, mapFilterA, mapFilterB, mapFilterViceVersa));
   const orthodromicCount = displayFlights.filter((f) => !(f.points && f.points.length >= 2)).length;
 
-  const topAirlines = countBy(displayFlights, (f) => f.airline, { includeUnknown: false })
+  const topAirlines = countBy(displayFlights, (f) => airlineOf(f)?.name, { includeUnknown: false })
     .slice(0, MAP_CATEGORICAL_COLORS.length)
     .map(([name]) => name);
   const airlineColor = new Map(topAirlines.map((name, i) => [name, MAP_CATEGORICAL_COLORS[i]]));
-  const colorFor = (f) => (f.airline && airlineColor.get(f.airline)) || MAP_OTHER_COLOR;
+  const colorFor = (f) => airlineColor.get(airlineOf(f)?.name) || MAP_OTHER_COLOR;
   const hasOther = displayFlights.some((f) => colorFor(f) === MAP_OTHER_COLOR);
 
   viewRoot.innerHTML = `
@@ -1207,21 +1227,214 @@ function fmtTotalHours(totalMin) {
   return `${h.toLocaleString('fr-FR')} h ${String(m).padStart(2, '0')}`;
 }
 
+// ---------- Agrégats communs aux stats et aux fiches ----------
+
+// Un vol est "à l'heure" s'il arrive moins de 15 min après l'horaire prévu :
+// c'est la norme du secteur (et celle des classements de ponctualité).
+const ON_TIME_MAX_MIN = 15;
+
+// Faits calculés une fois par vol et par rendu (horaires, retards, taxi...) :
+// les stats et les fiches les relisent plusieurs fois pour chaque regroupement.
+let factsCache = new WeakMap();
+
+function factsOf(f) {
+  let x = factsCache.get(f);
+  if (x) return x;
+  const t = flightGateTimes(f);
+  const dep = delayMinutes(t.depGateSched, t.depGateActual);
+  const arr = delayMinutes(t.arrGateSched, t.arrGateActual);
+  const ms = f.startTime && f.endTime ? new Date(f.endTime) - new Date(f.startTime) : NaN;
+  const span = (a, b, max) => {
+    const v = delayMinutes(a, b);
+    return v != null && v > 0 && v <= max ? v : null;
+  };
+  const notionTaxi = Number(t.n?.departureTaxiTime);
+  x = {
+    minutes: isFinite(ms) && ms > 0 ? ms / 60000 : null,
+    km: f.distanceKm ?? null,
+    dep,
+    arr,
+    delay: arr ?? dep, // retard de référence : arrivée, à défaut départ
+    taxiOut: span(t.depGateActual, t.depTakeoffActual, 90) ?? (notionTaxi > 0 ? notionTaxi : null),
+    taxiIn: span(t.arrLandingActual, t.arrGateActual, 60),
+    schedHour: t.depGateSched != null ? new Date(t.depGateSched).getUTCHours() : null,
+  };
+  factsCache.set(f, x);
+  return x;
+}
+
+function summarize(flights) {
+  let km = 0, minutes = 0, onTime = 0;
+  const delays = [];
+  for (const f of flights) {
+    const x = factsOf(f);
+    km += x.km || 0;
+    minutes += x.minutes || 0;
+    if (x.delay != null) {
+      delays.push(x.delay);
+      if (x.delay <= ON_TIME_MAX_MIN) onTime++;
+    }
+  }
+  return {
+    n: flights.length,
+    km,
+    minutes,
+    withDelay: delays.length,
+    onTimePct: delays.length ? (100 * onTime) / delays.length : null,
+    avgDelay: delays.length ? delays.reduce((s, v) => s + v, 0) / delays.length : null,
+  };
+}
+
+function average(values) {
+  const v = values.filter((x) => x != null);
+  return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null;
+}
+
+// Regroupe des vols par clé (ignorées si absentes), du groupe le plus
+// fréquent au moins fréquent.
+function groupFlights(flights, keyFn) {
+  const map = new Map();
+  for (const f of flights) {
+    const k = keyFn(f);
+    if (!k) continue;
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push(f);
+  }
+  return [...map.entries()].sort((a, b) => b[1].length - a[1].length);
+}
+
+// Séparateur de milliers : espace insécable classique plutôt que l'espace
+// fine (U+202F) de toLocaleString, invisible dans certaines polices en gras.
+const fmtInt = (n) => Math.round(n).toLocaleString('fr-FR').replace(/\u202f/g, '\u00a0');
+const fmtKm = (km) => `${fmtInt(km)} km`;
+const fmtPct = (p) => (p == null ? '—' : `${Math.round(p)} %`);
+const plural = (n, one, many = one + 's') => `${fmtInt(n)} ${n > 1 ? many : one}`;
+
+function onTimeTone(pct) {
+  if (pct == null) return '';
+  return pct >= 80 ? 'good' : pct >= 60 ? 'warn' : 'bad';
+}
+
+function routeLabel(f) {
+  return `${f.depIata || '???'} → ${f.arrIata || '???'}`;
+}
+
+// ---------- Composants des stats ----------
+
+// Chiffre clé en tête d'écran, suivi d'une phrase qui dit ce qu'il signifie
+// (HIG, Charts : résumer le message principal avant le détail).
+function heroStatHtml({ value, caption, tone = '', footnote = '' }) {
+  return `
+    <section class="stat-hero">
+      <div class="stat-hero-value${tone ? ' ' + tone : ''}">${escapeHtml(value)}</div>
+      <p class="stat-hero-caption">${caption}</p>
+      ${footnote ? `<p class="stat-hero-footnote">${footnote}</p>` : ''}
+    </section>`;
+}
+
+// Barre empilée (répartition d'un total) : segments séparés, et chaque part
+// écrite en clair dans la légende (jamais la couleur seule).
+function stackBarHtml(segments, { label }) {
+  const total = segments.reduce((s, seg) => s + seg.count, 0);
+  if (!total) return '';
+  const shown = segments.filter((seg) => seg.count > 0);
+  const summary = shown.map((seg) => `${seg.label} : ${seg.count} (${Math.round((100 * seg.count) / total)} %)`).join(', ');
+  return `
+    <div class="stack" role="img" aria-label="${escapeHtml(label + ' — ' + summary)}">
+      <div class="stack-bar">
+        ${shown.map((seg) => `<span class="stack-seg" style="flex-grow:${seg.count}; background:${seg.color}"></span>`).join('')}
+      </div>
+      <ul class="stack-legend" aria-hidden="true">
+        ${shown.map((seg) => `
+          <li><i style="background:${seg.color}"></i><span class="stack-legend-label">${escapeHtml(seg.label)}</span>
+            <span class="stack-legend-value">${seg.count} · ${Math.round((100 * seg.count) / total)} %</span></li>`).join('')}
+      </ul>
+    </div>`;
+}
+
+// Classement façon Flighty : rang, titre, détail, valeur. Au-delà de
+// `limit`, les lignes sont repliées derrière "+ N autres" (wireBarChartToggles).
+function rankListHtml(rows, { limit, numbered = true } = {}) {
+  if (!rows.length) return '<p class="stats-empty">Pas assez de données.</p>';
+  const row = (r, i) => {
+    const tag = r.href ? 'a' : 'div';
+    return `
+      <${tag} class="rank-row${r.href ? ' rank-row-link' : ''}"${r.href ? ` href="${escapeHtml(r.href)}"` : ''}>
+        ${numbered ? `<span class="rank-n">${i + 1}</span>` : ''}
+        <span class="rank-main">
+          <span class="rank-title${r.mono ? ' mono' : ''}">${escapeHtml(r.title)}</span>
+          ${r.sub ? `<span class="rank-sub">${escapeHtml(r.sub)}</span>` : ''}
+        </span>
+        <span class="rank-end">
+          <span class="rank-value${r.tone ? ' ' + r.tone : ''}">${escapeHtml(r.value)}</span>
+          ${r.valueSub ? `<span class="rank-value-sub">${escapeHtml(r.valueSub)}</span>` : ''}
+        </span>
+        ${r.href ? '<span class="rank-chevron" aria-hidden="true">&#8250;</span>' : ''}
+      </${tag}>`;
+  };
+  const truncated = limit && rows.length > limit;
+  const extra = truncated ? rows.slice(limit) : [];
+  const moreLabel = `+ ${extra.length} autre${extra.length > 1 ? 's' : ''}`;
+  return `
+    <div class="rank-list">${(truncated ? rows.slice(0, limit) : rows).map(row).join('')}</div>
+    ${truncated ? `
+      <div class="rank-list rank-extra" hidden>${extra.map((r, i) => row(r, i + limit)).join('')}</div>
+      <button type="button" class="bar-toggle" data-more-label="${escapeHtml(moreLabel)}">${escapeHtml(moreLabel)}</button>` : ''}`;
+}
+
+function cardHtml(title, body, { note = '' } = {}) {
+  return `<section class="chart-card"><h3>${escapeHtml(title)}</h3>${note ? `<p class="card-note">${note}</p>` : ''}${body}</section>`;
+}
+
+const airlineHref = (name) => '#/airline/' + encodeURIComponent(name);
+const typeHref = (name) => '#/aircraft-type/' + encodeURIComponent(name);
+const regHref = (reg) => '#/aircraft/' + encodeURIComponent(reg);
+
+// Lignes de classement prêtes à l'emploi pour un regroupement de vols.
+function airlineRows(flights) {
+  return groupFlights(flights, (f) => airlineOf(f)?.name).map(([name, fs]) => {
+    const s = summarize(fs);
+    return { title: name, sub: `${fmtKm(s.km)} · ${fmtTotalHours(s.minutes)} de vol`, value: plural(s.n, 'vol'), href: airlineHref(name) };
+  });
+}
+function typeRows(flights) {
+  return groupFlights(flights, (f) => aircraftOf(f)?.name).map(([name, fs]) => {
+    const regs = [...new Set(fs.map(registrationOf).filter(Boolean))];
+    const sub = regs.length > 1 ? `${regs.length} appareils différents` : regs[0] || fmtKm(summarize(fs).km);
+    return { title: name, sub, value: plural(fs.length, 'vol'), href: typeHref(name) };
+  });
+}
+function registrationRows(flights) {
+  return groupFlights(flights, registrationOf).map(([reg, fs]) => {
+    const f = fs[0];
+    return { title: reg, mono: true, sub: [aircraftOf(f)?.name, airlineOf(f)?.name].filter(Boolean).join(' · '), value: plural(fs.length, 'vol'), href: regHref(reg) };
+  });
+}
+function routeRows(flights) {
+  return groupFlights(flights, routeKeyFor).map(([key, fs]) => ({ title: key, value: plural(fs.length, 'vol'), sub: fmtKm(summarize(fs).km / fs.length) }));
+}
+
+// ---------- Page Statistiques ----------
+
+const STATS_VIEWS = [['flights', 'Vols'], ['delays', 'Retards'], ['fleet', 'Flotte'], ['places', 'Lieux'], ['world', 'Monde']];
+
 function renderStats() {
   headerTitle.textContent = 'Statistiques';
+  // Anciennes sous-vues, regroupées dans "Lieux".
+  if (statsSubView === 'airports' || statsSubView === 'routes') {
+    statsPlacesView = statsSubView;
+    statsSubView = 'places';
+  }
   const allFlights = buildDisplayFlights();
   const years = availableStatsYears(allFlights);
   const flights = statsYear === 'all' ? allFlights : allFlights.filter((f) => f.date && f.date.startsWith(statsYear));
 
   viewRoot.innerHTML = `
     <div class="stats-filters">
-      <div class="segmented" id="stats-tabs">
-        <button type="button" data-view="flights" class="${statsSubView === 'flights' ? 'active' : ''}">Vols</button>
-        <button type="button" data-view="airports" class="${statsSubView === 'airports' ? 'active' : ''}">Aéroports</button>
-        <button type="button" data-view="routes" class="${statsSubView === 'routes' ? 'active' : ''}">Routes</button>
-        <button type="button" data-view="world" class="${statsSubView === 'world' ? 'active' : ''}">Monde</button>
+      <div class="segmented stats-tabs" id="stats-tabs" role="tablist" aria-label="Catégorie de statistiques">
+        ${STATS_VIEWS.map(([key, label]) => `<button type="button" role="tab" aria-selected="${statsSubView === key}" data-view="${key}" class="${statsSubView === key ? 'active' : ''}">${label}</button>`).join('')}
       </div>
-      <select id="stats-year">
+      <select id="stats-year" aria-label="Période">
         <option value="all" ${statsYear === 'all' ? 'selected' : ''}>Toutes les années</option>
         ${years.map((y) => `<option value="${y}" ${statsYear === y ? 'selected' : ''}>${y}</option>`).join('')}
       </select>
@@ -1246,10 +1459,223 @@ function renderStats() {
     content.innerHTML = `<div class="empty-state"><span class="big-emoji">📊</span><div>Aucun vol pour cette période.</div></div>`;
     return;
   }
-  if (statsSubView === 'airports') renderAirportStats(content, flights);
-  else if (statsSubView === 'routes') renderRouteStats(content, flights);
+  if (statsSubView === 'delays') renderDelayStats(content, flights);
+  else if (statsSubView === 'fleet') renderFleetStats(content, flights);
+  else if (statsSubView === 'places') renderPlacesStats(content, flights);
   else if (statsSubView === 'world') renderWorldStats(content, flights);
   else renderFlightStats(content, flights);
+}
+
+const periodLabel = () => (statsYear === 'all' ? 'au total' : `en ${statsYear}`);
+
+function renderFlightStats(content, flights) {
+  const s = summarize(flights);
+  const airports = new Set(flights.flatMap((f) => [f.depIata, f.arrIata]).filter(Boolean));
+  const EARTH_KM = 40075;
+
+  // Activité dans le temps : par année (toutes années) ou par mois (une année).
+  const byPeriod = statsYear === 'all'
+    ? availableStatsYears(flights).reverse().map((y) => [y, flights.filter((f) => f.date?.startsWith(y)).length])
+    : Array.from({ length: 12 }, (_, i) => {
+        const mm = String(i + 1).padStart(2, '0');
+        const label = new Date(Date.UTC(2000, i, 1)).toLocaleDateString('fr-FR', { month: 'short', timeZone: 'UTC' });
+        return [label, flights.filter((f) => f.date?.slice(5, 7) === mm).length];
+      });
+
+  content.innerHTML = `
+    ${heroStatHtml({
+      value: s.n.toLocaleString('fr-FR'),
+      caption: `${s.n > 1 ? 'vols' : 'vol'} ${periodLabel()} · ${fmtTotalHours(s.minutes)} dans les airs`,
+    })}
+
+    <div class="stat-grid">
+      <div class="stat-tile"><div class="label">Distance</div><div class="value">${fmtKm(s.km)}</div></div>
+      <div class="stat-tile"><div class="label">Tours de la Terre</div><div class="value">${(s.km / EARTH_KM).toLocaleString('fr-FR', { maximumFractionDigits: 1 })}</div></div>
+      <div class="stat-tile"><div class="label">Distance moyenne</div><div class="value">${s.n ? fmtKm(s.km / s.n) : '—'}</div></div>
+      <div class="stat-tile"><div class="label">Aéroports</div><div class="value">${airports.size}</div></div>
+    </div>
+
+    ${renderMilestones(flights)}
+
+    ${cardHtml(statsYear === 'all' ? 'Vols par année' : 'Vols par mois', barChartHtml(byPeriod))}
+  `;
+  wireBarChartToggles(content);
+}
+
+const DEP_PERIODS = [
+  ['Avant 9 h', (h) => h < 9],
+  ['9 h – 12 h', (h) => h >= 9 && h < 12],
+  ['12 h – 17 h', (h) => h >= 12 && h < 17],
+  ['Après 17 h', (h) => h >= 17],
+];
+
+function renderDelayStats(content, flights) {
+  const withDelay = flights.filter((f) => factsOf(f).delay != null);
+  if (!withDelay.length) {
+    content.innerHTML = `<div class="empty-state"><span class="big-emoji">⏱️</span><div>Aucun horaire réel pour cette période.<br>Les retards se calculent à partir des horaires de Notion ou des exports FlightAware.</div></div>`;
+    return;
+  }
+  const s = summarize(withDelay);
+  const counts = { on: 0, mid: 0, late: 0 };
+  for (const f of withDelay) {
+    const d = factsOf(f).delay;
+    if (d <= ON_TIME_MAX_MIN) counts.on++;
+    else if (d <= 45) counts.mid++;
+    else counts.late++;
+  }
+
+  const both = withDelay.map(factsOf).filter((x) => x.dep != null && x.arr != null);
+  const recovered = average(both.map((x) => x.dep - x.arr));
+  const taxiOut = average(flights.map((f) => factsOf(f).taxiOut));
+  const taxiIn = average(flights.map((f) => factsOf(f).taxiIn));
+
+  const byPeriod = DEP_PERIODS
+    .map(([label, test]) => {
+      const fs = withDelay.filter((f) => factsOf(f).schedHour != null && test(factsOf(f).schedHour));
+      return fs.length ? [`${label} (${fs.length})`, average(fs.map((f) => factsOf(f).delay))] : null;
+    })
+    .filter(Boolean);
+
+  const airlinePunctuality = groupFlights(withDelay, (f) => airlineOf(f)?.name)
+    .map(([name, fs]) => ({ name, s: summarize(fs) }))
+    .sort((a, b) => b.s.onTimePct - a.s.onTimePct || b.s.n - a.s.n)
+    .map(({ name, s: g }) => ({
+      title: name,
+      sub: `${plural(g.n, 'vol')} · retard moyen ${fmtSignedDelay(g.avgDelay)}`,
+      value: fmtPct(g.onTimePct),
+      valueSub: "à l'heure",
+      tone: onTimeTone(g.onTimePct),
+      href: airlineHref(name),
+    }));
+
+  const depAirports = groupFlights(flights.filter((f) => factsOf(f).dep != null), (f) => f.depIata)
+    .filter(([, fs]) => fs.length >= 2)
+    .map(([code, fs]) => ({ code, avg: average(fs.map((f) => factsOf(f).dep)), n: fs.length }))
+    .sort((a, b) => b.avg - a.avg)
+    .map(({ code, avg, n }) => ({
+      title: resolveAirport(code)?.city ? `${resolveAirport(code).city} · ${code}` : code,
+      sub: plural(n, 'départ'),
+      value: fmtSignedDelay(avg),
+      valueSub: 'au départ',
+      tone: delayInfo(avg)?.cls,
+    }));
+
+  const flightRow = (f) => {
+    const d = factsOf(f).delay;
+    return { title: `${normalizeFlightNumber(f.flightNumber)} · ${routeLabel(f)}`, sub: fmtDate(f.date), value: fmtSignedDelay(d), tone: delayInfo(d)?.cls, href: '#/flight/' + encodeURIComponent(f.id) };
+  };
+  const byDelay = [...withDelay].sort((a, b) => factsOf(b).delay - factsOf(a).delay);
+  const worst = byDelay.filter((f) => factsOf(f).delay > ON_TIME_MAX_MIN).slice(0, 5).map(flightRow);
+  const earliest = byDelay.filter((f) => factsOf(f).delay < -5).reverse().slice(0, 3).map(flightRow);
+
+  const years = availableStatsYears(withDelay).reverse();
+  const byYear = years.map((y) => [y, summarize(withDelay.filter((f) => f.date?.startsWith(y))).onTimePct]);
+
+  const histo = delayHistogram(flights);
+
+  content.innerHTML = `
+    ${heroStatHtml({
+      value: fmtPct(s.onTimePct),
+      tone: onTimeTone(s.onTimePct),
+      caption: `de vos vols sont arrivés à l'heure ${periodLabel()}`,
+      footnote: `Sur ${plural(s.n, 'vol')} avec horaires réels. À l'heure = moins de ${ON_TIME_MAX_MIN} min de retard à l'arrivée, la norme du secteur.`,
+    })}
+
+    ${stackBarHtml([
+      { label: "À l'heure", count: counts.on, color: 'var(--accent-2)' },
+      { label: '15 à 45 min de retard', count: counts.mid, color: 'var(--warn)' },
+      { label: 'Plus de 45 min', count: counts.late, color: 'var(--danger)' },
+    ], { label: 'Ponctualité à l’arrivée' })}
+
+    <div class="stat-grid">
+      <div class="stat-tile"><div class="label">Retard moyen à l'arrivée</div><div class="value ${delayInfo(average(withDelay.map((f) => factsOf(f).arr)), { arrival: true })?.cls || ''}">${fmtSignedDelay(average(withDelay.map((f) => factsOf(f).arr))) ?? '—'}</div></div>
+      <div class="stat-tile"><div class="label">Retard moyen au départ</div><div class="value ${delayInfo(average(withDelay.map((f) => factsOf(f).dep)))?.cls || ''}">${fmtSignedDelay(average(withDelay.map((f) => factsOf(f).dep))) ?? '—'}</div></div>
+      <div class="stat-tile"><div class="label">Rattrapé en vol</div><div class="value">${recovered != null ? fmtDelayMin(recovered) + (recovered < 0 ? ' perdus' : '') : '—'}</div><div class="label">en moyenne par vol</div></div>
+      <div class="stat-tile"><div class="label">Roulage</div><div class="value">${taxiOut != null ? Math.round(taxiOut) + ' min' : '—'}</div><div class="label">${taxiIn != null ? `au départ · ${Math.round(taxiIn)} min à l'arrivée` : 'au départ'}</div></div>
+    </div>
+
+    ${cardHtml('Répartition des retards', barChartHtml(histo.rows, { colorFor: histo.colorFor }), { note: 'Écart à l’arrivée par rapport à l’horaire prévu (au départ si l’arrivée manque).' })}
+
+    ${byPeriod.length ? cardHtml("Selon l'heure de départ", barChartHtml(byPeriod, { formatValue: fmtSignedDelay, colorFor: delayBarColor }), { note: 'Retard moyen à l’arrivée selon l’heure de départ prévue (nombre de vols entre parenthèses).' }) : ''}
+
+    ${cardHtml('Ponctualité par compagnie', rankListHtml(airlinePunctuality, { limit: 6 }))}
+
+    ${depAirports.length ? cardHtml('Aéroports où vous attendez le plus', rankListHtml(depAirports, { limit: 5 }), { note: 'Retard moyen au départ, aéroports avec au moins 2 départs.' }) : ''}
+
+    ${worst.length ? cardHtml('Plus gros retards', rankListHtml(worst)) : ''}
+    ${earliest.length ? cardHtml('Plus en avance', rankListHtml(earliest)) : ''}
+
+    ${byYear.length > 1 ? cardHtml("Ponctualité par année", barChartHtml(byYear, { formatValue: fmtPct, colorFor: (v) => `var(--${{ good: 'accent-2', warn: 'warn', bad: 'danger' }[onTimeTone(v)] || 'accent'})` })) : ''}
+  `;
+  wireBarChartToggles(content);
+}
+
+// Une couleur par constructeur : les trois principaux gardent toujours la
+// leur, les autres prennent les suivantes dans l'ordre du classement.
+const MAKER_COLORS = { Airbus: 'var(--accent)', Boeing: 'var(--cat-2)', Embraer: 'var(--cat-3)', Autre: 'var(--text-dim)' };
+const EXTRA_MAKER_COLORS = ['var(--cat-4)', 'var(--cat-5)', 'var(--cat-6)'];
+
+function renderFleetStats(content, flights) {
+  const byReg = groupFlights(flights, registrationOf);
+  const seenAgain = byReg.filter(([, fs]) => fs.length >= 2);
+  const airlines = new Set(flights.map((f) => airlineOf(f)?.name).filter(Boolean));
+  const types = new Set(flights.map((f) => aircraftOf(f)?.name).filter(Boolean));
+
+  const makers = groupFlights(flights, (f) => aircraftOf(f)?.maker);
+  let extra = 0;
+  const makerSegments = makers.map(([maker, fs]) => ({
+    label: maker,
+    count: fs.length,
+    color: MAKER_COLORS[maker] || EXTRA_MAKER_COLORS[extra++] || 'var(--text-dim)',
+  }));
+
+  const seenAgainRows = seenAgain.map(([reg, fs]) => {
+    const sorted = [...fs].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    return {
+      title: reg,
+      mono: true,
+      sub: `${aircraftOf(sorted[0])?.name || 'Type inconnu'} · ${fmtDate(sorted[0].date)} → ${fmtDate(sorted[sorted.length - 1].date)}`,
+      value: `× ${fs.length}`,
+      href: regHref(reg),
+    };
+  });
+
+  content.innerHTML = `
+    ${heroStatHtml({
+      value: byReg.length.toLocaleString('fr-FR'),
+      caption: `${byReg.length > 1 ? 'avions différents' : 'avion'} ${periodLabel()}, de ${plural(types.size, 'type')} et ${plural(airlines.size, 'compagnie')}`,
+      footnote: seenAgain.length ? `${plural(seenAgain.length, 'avion')} pris plusieurs fois.` : '',
+    })}
+
+    ${makerSegments.length ? cardHtml('Constructeurs', stackBarHtml(makerSegments, { label: 'Vols par constructeur' })) : ''}
+
+    ${cardHtml('Compagnies', rankListHtml(airlineRows(flights), { limit: 6 }))}
+    ${cardHtml("Types d'avion", rankListHtml(typeRows(flights), { limit: 6 }))}
+    ${cardHtml('Immatriculations', rankListHtml(registrationRows(flights), { limit: 8 }))}
+    ${seenAgainRows.length ? cardHtml('Avions retrouvés', rankListHtml(seenAgainRows, { limit: 6, numbered: false }), { note: 'Appareils sur lesquels vous avez volé plusieurs fois.' }) : ''}
+  `;
+  wireBarChartToggles(content);
+}
+
+let statsPlacesView = 'airports'; // Stats > Lieux : 'airports' ou 'routes'
+
+function renderPlacesStats(content, flights) {
+  content.innerHTML = `
+    <div class="segmented segmented-sub" id="places-tabs" role="tablist" aria-label="Lieux">
+      <button type="button" role="tab" aria-selected="${statsPlacesView === 'airports'}" data-view="airports" class="${statsPlacesView === 'airports' ? 'active' : ''}">Aéroports</button>
+      <button type="button" role="tab" aria-selected="${statsPlacesView === 'routes'}" data-view="routes" class="${statsPlacesView === 'routes' ? 'active' : ''}">Routes</button>
+    </div>
+    <div id="places-content"></div>`;
+  content.querySelectorAll('#places-tabs button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (statsPlacesView === btn.dataset.view) return;
+      statsPlacesView = btn.dataset.view;
+      renderPlacesStats(content, flights);
+    });
+  });
+  const sub = document.getElementById('places-content');
+  if (statsPlacesView === 'routes') renderRouteStats(sub, flights);
+  else renderAirportStats(sub, flights);
 }
 
 // Pays/continents effectivement traversés par cette sélection de vols
@@ -1276,7 +1702,7 @@ function visitedGeo(flights) {
 function renderMilestones(flights) {
   const { countries, continents } = visitedGeo(flights);
 
-  const [topAircraftType, topAircraftCount] = countBy(flights, (f) => f.aircraftType, { includeUnknown: false })[0] || [];
+  const [topAircraftType, topAircraftCount] = countBy(flights, (f) => aircraftOf(f)?.name, { includeUnknown: false })[0] || [];
 
   let longest = null, shortest = null;
   for (const f of flights) {
@@ -1302,58 +1728,6 @@ function renderMilestones(flights) {
         ${routeTile(shortest, 'Vol le plus court')}
       </div>
     </div>`;
-}
-
-function renderFlightStats(content, flights) {
-  const totalMin = flights.reduce((sum, f) => {
-    if (!f.startTime || !f.endTime) return sum;
-    const ms = new Date(f.endTime) - new Date(f.startTime);
-    return isFinite(ms) && ms > 0 ? sum + ms / 60000 : sum;
-  }, 0);
-
-  const byAirline = countBy(flights, (f) => f.airline);
-  const delayByAirline = avgByGroup(flights, (f) => f.airline, (f) => {
-    const { depDelayMin, arrDelayMin } = flightDelays(f);
-    return arrDelayMin ?? depDelayMin;
-  });
-  const byAircraftType = countBy(flights, (f) => f.aircraftType);
-  const byRegistration = countBy(flights, (f) => f.registration || nFor(f)?.registration);
-  const histo = delayHistogram(flights);
-
-  content.innerHTML = `
-    <div class="stat-grid">
-      <div class="stat-tile"><div class="label">Vols</div><div class="value">${flights.length}</div></div>
-      <div class="stat-tile"><div class="label">Temps de vol total</div><div class="value">${fmtTotalHours(totalMin)}</div></div>
-    </div>
-
-    ${renderMilestones(flights)}
-
-    <div class="chart-card">
-      <h3>Répartition des retards (arrivée)</h3>
-      ${barChartHtml(histo.rows, { colorFor: histo.colorFor })}
-    </div>
-
-    <div class="chart-card">
-      <h3>Retard moyen (arrivée) par compagnie</h3>
-      ${barChartHtml(delayByAirline, { formatValue: fmtSignedDelay, colorFor: delayBarColor, rowHref: (name) => name === 'Inconnu(e)' ? null : '#/airline/' + encodeURIComponent(name) })}
-    </div>
-
-    <div class="chart-card">
-      <h3>Vols par compagnie</h3>
-      ${barChartHtml(byAirline, { rowHref: (name) => name === 'Inconnu(e)' ? null : '#/airline/' + encodeURIComponent(name) })}
-    </div>
-
-    <div class="chart-card">
-      <h3>Vols par type d'avion</h3>
-      ${barChartHtml(byAircraftType, { rowHref: (type) => type === 'Inconnu(e)' ? null : '#/aircraft-type/' + encodeURIComponent(type) })}
-    </div>
-
-    <div class="chart-card">
-      <h3>Vols par immatriculation</h3>
-      ${barChartHtml(byRegistration, { limit: 12, rowHref: (reg) => reg === 'Inconnu(e)' ? null : '#/aircraft/' + encodeURIComponent(reg) })}
-    </div>
-  `;
-  wireBarChartToggles(content);
 }
 
 function renderAirportStats(content, flights) {
@@ -1519,8 +1893,8 @@ function renderRouteDetail(el, routeFlights, key) {
   const distances = routeFlights.map((f) => f.distanceKm).filter((v) => v != null);
   const avgDistanceKm = distances.length ? Math.round(distances.reduce((s, v) => s + v, 0) / distances.length) : null;
 
-  const byAirline = countBy(routeFlights, (f) => f.airline, { includeUnknown: false });
-  const byAircraftType = countBy(routeFlights, (f) => f.aircraftType, { includeUnknown: false });
+  const byAirline = countBy(routeFlights, (f) => airlineOf(f)?.name, { includeUnknown: false });
+  const byAircraftType = countBy(routeFlights, (f) => aircraftOf(f)?.name, { includeUnknown: false });
 
   el.innerHTML = `
     <div class="airport-title">${escapeHtml(key)}</div>
@@ -1621,10 +1995,11 @@ function renderWorldStats(content, flights) {
 }
 
 // Fiche générique "tous les vols associés à X" (immatriculation, compagnie,
-// type d'avion...) — accessible depuis une valeur cliquée n'importe où dans
+// type d'avion) — accessible depuis une valeur cliquée n'importe où dans
 // l'app (détail de vol, stats, graphiques). `matched` doit déjà être trié
-// (le plus récent en premier).
-function renderFlightGroupPage(title, subtitle, matched, notFoundLabel) {
+// (le plus récent en premier). `breakdowns` : classements propres à la fiche
+// ([titre, lignes] ; ex. les compagnies qui ont exploité un avion).
+function renderFlightGroupPage(title, subtitle, matched, notFoundLabel, breakdowns = []) {
   headerTitle.textContent = title || notFoundLabel;
 
   if (!title || matched.length === 0) {
@@ -1635,6 +2010,7 @@ function renderFlightGroupPage(title, subtitle, matched, notFoundLabel) {
 
   const firstFlight = matched[matched.length - 1];
   const lastFlight = matched[0];
+  const s = summarize(matched);
 
   // Photos perso (Notion) de tous les vols du groupe, chaque miniature
   // ramenant vers son vol d'origine — la photo générique FlightAware n'a
@@ -1653,10 +2029,15 @@ function renderFlightGroupPage(title, subtitle, matched, notFoundLabel) {
     ${subtitle ? `<div class="airport-sub">${escapeHtml(subtitle)}</div>` : ''}
 
     <div class="stat-grid">
-      <div class="stat-tile"><div class="label">Vols</div><div class="value">${matched.length}</div></div>
-      <div class="stat-tile"><div class="label">Premier vol</div><div class="value">${firstFlight.date ? fmtDate(firstFlight.date) : '—'}</div></div>
-      <div class="stat-tile"><div class="label">Dernier vol</div><div class="value">${lastFlight.date ? fmtDate(lastFlight.date) : '—'}</div></div>
+      <div class="stat-tile"><div class="label">Vols</div><div class="value">${s.n}</div></div>
+      <div class="stat-tile"><div class="label">Temps de vol</div><div class="value">${fmtTotalHours(s.minutes)}</div></div>
+      <div class="stat-tile"><div class="label">Distance</div><div class="value">${fmtKm(s.km)}</div></div>
+      <div class="stat-tile"><div class="label">À l'heure</div><div class="value ${onTimeTone(s.onTimePct)}">${fmtPct(s.onTimePct)}</div>${s.withDelay ? `<div class="label">retard moyen ${fmtSignedDelay(s.avgDelay)}</div>` : ''}</div>
+      <div class="stat-tile"><div class="label">Premier vol</div><div class="value value-sm">${firstFlight.date ? fmtDate(firstFlight.date) : '—'}</div></div>
+      <div class="stat-tile"><div class="label">Dernier vol</div><div class="value value-sm">${lastFlight.date ? fmtDate(lastFlight.date) : '—'}</div></div>
     </div>
+
+    ${breakdowns.filter(([, rows]) => rows.length).map(([heading, rows]) => cardHtml(heading, rankListHtml(rows, { limit: 5 }))).join('')}
 
     ${photoEntries.length ? `
     <div class="chart-card">
@@ -1670,6 +2051,7 @@ function renderFlightGroupPage(title, subtitle, matched, notFoundLabel) {
   `;
 
   document.getElementById('back-btn').addEventListener('click', () => history.back());
+  wireBarChartToggles(viewRoot);
 
   if (photoEntries.length) {
     document.querySelectorAll('#group-photo-grid img').forEach((img) => {
@@ -1684,38 +2066,40 @@ function renderFlightGroupPage(title, subtitle, matched, notFoundLabel) {
   wireFlightCards(listEl);
 }
 
-// Fiche avion : accessible depuis une immatriculation cliquée n'importe où
-// dans l'app (détail de vol, stats). Regroupe tous les vols enregistrés pour
-// cette immatriculation, toutes sources confondues (KML/JSON + Notion).
+// Fiche avion : tous les vols enregistrés pour cette immatriculation, toutes
+// sources confondues, quelle que soit son écriture ("FHOZD" = "F-HOZD").
 function renderAircraftDetail(registration) {
-  const norm = (registration || '').trim();
-  const matched = buildDisplayFlights()
-    .filter((f) => ((f.registration || nFor(f)?.registration || '').trim()) === norm)
-    .sort(flightSortCompare); // plus récent en premier
-  const aircraftType = matched.map((f) => f.aircraftType).find((t) => t) || null;
-  renderFlightGroupPage(norm, aircraftType || "Type d'avion inconnu", matched, 'Avion introuvable.');
+  const reg = canonicalRegistration(registration);
+  const matched = buildDisplayFlights().filter((f) => registrationOf(f) === reg).sort(flightSortCompare);
+  const type = matched.map((f) => aircraftOf(f)?.name).find(Boolean);
+  const airline = matched.map((f) => airlineOf(f)?.name).find(Boolean);
+  renderFlightGroupPage(reg, [type || "Type d'avion inconnu", airline].filter(Boolean).join(' · '), matched, 'Avion introuvable.', [
+    ['Compagnies', airlineRows(matched)],
+    ['Routes', routeRows(matched)],
+  ]);
 }
 
-// Fiche compagnie : accessible depuis une compagnie cliquée n'importe où
-// dans l'app. Le champ compagnie n'est pas normalisé entre sources (code
-// IATA type "AF" depuis un KML, nom complet type "Air France" depuis un
-// JSON FlightAware) — on matche donc tel quel, comme les stats existantes.
+// Fiche compagnie (nom canonique, cf fleet.js : "KLM Royal Dutch Airlines",
+// "KLM" et "KL" mènent à la même fiche).
 function renderAirlineDetail(airline) {
-  const norm = (airline || '').trim();
-  const matched = buildDisplayFlights()
-    .filter((f) => (f.airline || '').trim() === norm)
-    .sort(flightSortCompare);
-  renderFlightGroupPage(norm, null, matched, 'Compagnie introuvable.');
+  const name = canonicalAirline(airline)?.name;
+  const matched = buildDisplayFlights().filter((f) => airlineOf(f)?.name === name).sort(flightSortCompare);
+  renderFlightGroupPage(name, null, matched, 'Compagnie introuvable.', [
+    ["Types d'avion", typeRows(matched)],
+    ['Immatriculations', registrationRows(matched)],
+    ['Routes', routeRows(matched)],
+  ]);
 }
 
-// Fiche type d'avion : accessible depuis un type cliqué n'importe où dans
-// l'app.
+// Fiche type d'avion (nom canonique : "BCS3", "A220-300" et "Airbus
+// A220-300 (biréacteur)" mènent à la même fiche).
 function renderAircraftTypeDetail(aircraftType) {
-  const norm = (aircraftType || '').trim();
-  const matched = buildDisplayFlights()
-    .filter((f) => (f.aircraftType || '').trim() === norm)
-    .sort(flightSortCompare);
-  renderFlightGroupPage(norm, null, matched, "Type d'avion introuvable.");
+  const type = canonicalAircraft(null, aircraftType);
+  const matched = buildDisplayFlights().filter((f) => aircraftOf(f)?.name === type?.name).sort(flightSortCompare);
+  renderFlightGroupPage(type?.name, type?.code ? `Code OACI ${type.code}` : null, matched, "Type d'avion introuvable.", [
+    ['Compagnies', airlineRows(matched)],
+    ['Vos exemplaires', registrationRows(matched)],
+  ]);
 }
 
 async function renderSettings() {
@@ -1883,7 +2267,7 @@ async function handleFileSelection(allFiles) {
       continue;
     }
     try {
-      const text = await file.text();
+      const text = unwrapWebArchive(await file.text());
       const kind = traceKind(file.name, text);
       if (!kind) { // .txt qui n'est pas une trace : ignoré sans compter d'erreur
         newStamps[stampKey] = { size: file.size, lastModified: file.lastModified };
@@ -2025,6 +2409,18 @@ async function handleFileSelection(allFiles) {
   }
   showToast(summary.join(' — '));
   render();
+}
+
+// Page enregistrée par Safari en archive web (plist binaire "bplist00",
+// parfois renommée en .txt) : la réponse JSON y est affichée dans un <pre>,
+// échappée en HTML. Les octets de la page sont stockés tels quels dans la
+// plist, on peut donc extraire le <pre> du texte décodé. Tout autre contenu
+// est renvoyé inchangé.
+function unwrapWebArchive(text) {
+  if (!text.startsWith('bplist00')) return text;
+  const pre = /<pre[^>]*>([\s\S]*?)<\/pre>/i.exec(text);
+  if (!pre) return text;
+  return new DOMParser().parseFromString(`<!doctype html><body>${pre[1]}`, 'text/html').body.textContent;
 }
 
 // Format d'un fichier de trace : par l'extension, ou par le contenu pour un .txt.

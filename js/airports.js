@@ -87,6 +87,8 @@ const RAW = [
   ['FIMP', 'MRU', 'Maurice', 'Maurice', 'Sir Seewoosagur Ramgoolam', -20.4303, 57.6837],
   ['FSIA', 'SEZ', 'Mahé', 'Seychelles', 'Seychelles International', -4.6743, 55.5218],
   ['FSDR', 'DES', 'Desroches', 'Seychelles', 'Desroches', -5.6967, 53.6558],
+  ['GMMI', 'ESU', 'Essaouira', 'Maroc', 'Mogador', 31.3975, -9.6817],
+  ['FSPP', 'PRI', 'Praslin', 'Seychelles', 'Praslin', -4.3193, 55.6914],
 ];
 
 const BY_CODE = new Map();

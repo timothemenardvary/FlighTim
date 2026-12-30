@@ -66,6 +66,7 @@ export function parseFR24JSON(text, filename) {
     callsign: flight.identification?.callsign || null,
     airline: flight.airline?.name || null,
     aircraftType: flight.aircraft?.model?.text || flight.aircraft?.model?.code || null,
+    aircraftCode: flight.aircraft?.model?.code || null, // code OACI ("A20N"), cf fleet.js
     registration: flight.aircraft?.identification?.registration || null,
     depIata: origin.code?.iata || null,
     depIcao: origin.code?.icao || null,

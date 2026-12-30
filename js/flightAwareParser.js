@@ -98,6 +98,7 @@ export function parseFlightAwareJSON(text, filename) {
     callsign,
     airline: flight.airline?.fullName || null,
     aircraftType: flight.aircraft?.friendlyType || flight.aircraft?.type || null,
+    aircraftCode: flight.aircraft?.type || null, // code OACI ("BCS3"), cf fleet.js
     registration: flight.aircraft?.tail || null,
     depIata: flight.origin?.iata || null,
     depIcao: flight.origin?.icao || null,

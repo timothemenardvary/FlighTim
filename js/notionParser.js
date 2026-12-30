@@ -141,6 +141,7 @@ const SIMPLE_FIELDS = {
   boardingStart: 'Boarding Start Time',
   boardingEnd: 'Boarding End Time',
   departureTaxiTime: 'Departure Taxi Time',
+  aircraftType: 'Acft Type',
 };
 
 // Renvoie un tableau de vols Notion, ou `null` si ce CSV n'est pas un export

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'flightim-v34';
+const CACHE_NAME = 'flightim-v37';
 const APP_SHELL = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const APP_SHELL = [
   './js/kmlParser.js',
   './js/flightAwareParser.js',
   './js/fr24Parser.js',
+  './js/fleet.js',
   './js/notionParser.js',
   './js/notionHtmlParser.js',
   './js/flightNumber.js',
@@ -46,7 +47,7 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  const isTile = /tile|basemaps/i.test(url.hostname);
+  const isTile = /tile|basemaps|arcgisonline/i.test(url.hostname);
 
   if (isTile) {
     // Network-first for map tiles; don't let a flaky connection block rendering.

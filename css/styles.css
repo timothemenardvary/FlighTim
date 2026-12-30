@@ -10,6 +10,12 @@
   --warn: #f5a623;
   --danger: #f87171;
   --border: #232c40;
+  --on-accent: #0b1220;   /* texte sur fond --accent (7,1:1 ; le blanc n'y fait que 2,6:1) */
+  --cat-2: #b18cff;       /* couleurs catégorielles des répartitions (constructeurs) */
+  --cat-3: #2dd4bf;
+  --cat-4: #f472b6;
+  --cat-5: #fbbf24;
+  --cat-6: #a3e635;
   --tabbar-h: 64px;
   --header-h: 52px;
 }
@@ -22,6 +28,17 @@
     --text: #12172a;
     --text-dim: #626c82;
     --border: #e3e7f0;
+    /* Teintes plus profondes en clair : les vives ne font que 1,7 à 2,8:1 sur blanc. */
+    --accent: #1f6fd1;
+    --accent-2: #15803d;
+    --warn: #b45309;
+    --danger: #dc2626;
+    --on-accent: #ffffff;
+    --cat-2: #7c4ddb;
+    --cat-3: #0f8f80;
+    --cat-4: #c2337f;
+    --cat-5: #a16207;
+    --cat-6: #4d7c0f;
   }
 }
 
@@ -801,8 +818,15 @@ select {
 }
 .segmented button.active {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
+/* Onglets de la page Stats : 5 segments de même largeur sur toute la ligne
+   (HIG : au plus 5 segments sur iPhone, de largeur égale). */
+.stats-tabs { flex: 1 1 100%; }
+.stats-tabs button { flex: 1; min-height: 32px; padding: 6px 4px; }
+.stats-filters select { margin-left: auto; }
+.segmented-sub { margin: 12px 0 4px; }
+.segmented-sub button { flex: 1; min-height: 30px; }
 
 .chart-card {
   background: var(--bg-card);
@@ -821,7 +845,7 @@ select {
 .bar-chart { display: flex; flex-direction: column; gap: 10px; }
 .bar-row {
   display: grid;
-  grid-template-columns: 84px 1fr auto;
+  grid-template-columns: minmax(84px, 38%) 1fr auto;
   align-items: center;
   gap: 8px;
 }
@@ -1018,3 +1042,76 @@ select {
 .wm-cont li::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
 
 .leaflet-control-attribution { font-size: 9px; }
+
+/* ---------- Stats : chiffre clé, répartitions, classements ---------- */
+
+.stat-tile .value.value-sm { font-size: 15px; }
+.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.02em; }
+.card-note { margin: -6px 0 12px; font-size: 12px; line-height: 1.4; color: var(--text-dim); }
+
+/* Chiffre clé en tête d'écran : la donnée d'abord, la phrase qui l'explique ensuite. */
+.stat-hero { padding: 22px 4px 4px; }
+.stat-hero-value {
+  font-size: 56px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.stat-hero-value.good { color: var(--accent-2); }
+.stat-hero-value.warn { color: var(--warn); }
+.stat-hero-value.bad { color: var(--danger); }
+.stat-hero-caption { margin: 8px 0 0; font-size: 17px; font-weight: 600; line-height: 1.3; }
+.stat-hero-footnote { margin: 6px 0 0; font-size: 13px; line-height: 1.4; color: var(--text-dim); }
+
+/* Barre empilée : segments séparés d'un liseré, valeurs écrites dans la légende. */
+.stack { margin: 16px 0 4px; }
+.stack-bar {
+  display: flex;
+  gap: 2px;
+  height: 12px;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.stack-seg { min-width: 4px; }
+.stack-legend { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.stack-legend li { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.stack-legend i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.stack-legend-label { flex: 1; min-width: 0; }
+.stack-legend-value { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+
+/* Classement : rang, titre + détail, valeur à droite ; lignes de 44 px min. */
+.rank-list { display: flex; flex-direction: column; }
+.rank-extra:not([hidden]) { display: flex; }
+.rank-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  color: inherit;
+  text-decoration: none;
+}
+.rank-list > .rank-row:first-child { border-top: none; }
+.rank-row-link:active { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.rank-row-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+.rank-n {
+  width: 22px;
+  flex: none;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.rank-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rank-title { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-sub { font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-end { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }
+.rank-value { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.rank-value.good { color: var(--accent-2); }
+.rank-value.warn { color: var(--warn); }
+.rank-value.bad { color: var(--danger); }
+.rank-value-sub { font-size: 11px; color: var(--text-dim); }
+.rank-chevron { color: var(--text-dim); font-size: 18px; flex: none; }

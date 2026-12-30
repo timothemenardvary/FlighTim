@@ -6,14 +6,15 @@ export function createMap(container, options = {}) {
     attributionControl: true,
     ...options,
   });
-  // Voyager plutôt que Dark Matter : moins "vide et noir", toujours discret
-  // derrière les tracés. Variante "nolabels" : sans elle, les noms de ville
-  // s'accumulent sous les dizaines de routes qui se croisent sur la carte
-  // "Toutes les traces" et rendent le fond illisible — les tracés portent
-  // déjà leur info au survol.
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager_nolabels/{z}/{x}/{y}{r}.png', {
-    attribution: '&copy; OpenStreetMap &copy; CARTO',
-    subdomains: 'abcd',
+  // Fond gris clair d'Esri, sans clé d'API. CARTO (Voyager) exige une clé
+  // depuis décembre 2026 : toutes ses tuiles affichaient « API key required ».
+  // Variante « Base » : pas de noms de villes, qui s'accumuleraient sous les
+  // dizaines de routes de la carte « Toutes les traces » (seuls les noms de
+  // pays restent, très discrets) ; les tracés portent leur info au survol.
+  // Au-delà du zoom 16, Esri n'a plus de tuiles : on agrandit la dernière.
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+    attribution: 'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, &copy; OpenStreetMap',
+    maxNativeZoom: 16,
     maxZoom: 19,
   }).addTo(map);
   return map;
