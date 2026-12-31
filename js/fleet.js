@@ -68,22 +68,23 @@ const AIRCRAFT_TYPES = [
   ['A388', 'Airbus A380', /\bA388\b|A380/],
   ['B38M', 'Boeing 737 MAX 8', /\bB38M\b|737\s?MAX\s?8|737-8\b/],
   ['B39M', 'Boeing 737 MAX 9', /\bB39M\b|737\s?MAX\s?9|737-9\b/],
-  ['B737', 'Boeing 737-700', /\bB737\b|737-?7\d\d/],
-  ['B738', 'Boeing 737-800', /\bB738\b|737-?8\d\d/],
-  ['B739', 'Boeing 737-900', /\bB739\b|737-?9\d\d/],
-  ['B752', 'Boeing 757-200', /\bB752\b|757-?2\d\d/],
-  ['B763', 'Boeing 767-300', /\bB763\b|767-?3\d\d/],
-  ['B772', 'Boeing 777-200', /\bB77[2L]\b|777-?2\d\d/],
-  ['B77W', 'Boeing 777-300ER', /\bB77W\b|777-?3\d\d/],
+  ['B737', 'Boeing 737-700', /\bB737\b(?!-)|737-?7[0-9A-Z]{2}\b/],
+  ['B738', 'Boeing 737-800', /\bB738\b|737-?8[0-9A-Z]{2}\b/],
+  ['B739', 'Boeing 737-900', /\bB739\b|737-?9[0-9A-Z]{2}\b/],
+  ['B752', 'Boeing 757-200', /\bB752\b|757-?2[0-9A-Z]{2}\b/],
+  ['B763', 'Boeing 767-300', /\bB763\b|767-?3[0-9A-Z]{2}/],
+  ['B772', 'Boeing 777-200', /\bB77[2L]\b|777-?2[0-9A-Z]{2}/],
+  ['B77W', 'Boeing 777-300ER', /\bB77W\b|777-?3[0-9A-Z]{2}/],
   ['B788', 'Boeing 787-8', /\bB788\b|787-?8/],
   ['B789', 'Boeing 787-9', /\bB789\b|787-?9/],
   ['B78X', 'Boeing 787-10', /\bB78X\b|787-?10/],
-  ['E170', 'Embraer E170', /\bE170\b|ERJ-?170-?100/],
-  ['E75L', 'Embraer E175', /\bE75[LS]\b|E175|ERJ-?170-?200/],
-  ['E190', 'Embraer E190', /\bE190\b|ERJ-?190-?100/],
-  ['E195', 'Embraer E195', /\bE195\b(?!-?E2)|ERJ-?190-?200/],
+  ['E170', 'Embraer E170', /\bE170\b|ERJ[\s-]?170-?100/],
+  ['E75L', 'Embraer E175', /\bE75[LS]\b|E175|ERJ[\s-]?170-?200/],
+  ['E190', 'Embraer E190', /\bE190(?!\d)(?!-?E2)|ERJ-?190-?100/],
+  ['E195', 'Embraer E195', /\bE195(?!\d)(?!-?E2)|ERJ-?190-?200/],
   ['E290', 'Embraer E190-E2', /\bE290\b|E190-?E2|ERJ-?190-?300/],
   ['E295', 'Embraer E195-E2', /\bE295\b|E195-?E2|ERJ-?190-?400/],
+  ['CRJ2', 'Bombardier CRJ200', /\bCRJ2\b|CRJ-?200/],
   ['CRJ7', 'Bombardier CRJ700', /\bCRJ7\b|CRJ-?700/],
   ['CRJ9', 'Bombardier CRJ900', /\bCRJ9\b|CRJ-?900/],
   ['CRJX', 'Bombardier CRJ1000', /\bCRJX\b|CRJ-?1000/],
@@ -92,6 +93,8 @@ const AIRCRAFT_TYPES = [
   ['DH8D', 'De Havilland Dash 8-400', /\bDH8D\b|Dash\s?8-?400|Q400/],
   ['DHC6', 'De Havilland Twin Otter', /\bDHC6\b|Twin\s?Otter/],
   ['B190', 'Beechcraft 1900D', /\bB190\b|1900D?\b/],
+  ['MD88', 'McDonnell Douglas MD-88', /\bMD88\b|MD-?88/],
+  ['MD90', 'McDonnell Douglas MD-90', /\bMD90\b|MD-?90/],
 ];
 const TYPE_BY_CODE = new Map(AIRCRAFT_TYPES.map(([code, name]) => [code, name]));
 
@@ -115,7 +118,7 @@ export function canonicalAircraft(code, text) {
   return { code: hit ? hit[0] : null, name, maker: makerOf(name) };
 }
 
-const MAKERS = ['Airbus', 'Boeing', 'Embraer', 'Bombardier', 'ATR', 'De Havilland', 'Beechcraft'];
+const MAKERS = ['Airbus', 'Boeing', 'Embraer', 'Bombardier', 'ATR', 'De Havilland', 'Beechcraft', 'McDonnell Douglas'];
 function makerOf(name) {
   return MAKERS.find((m) => name.toLowerCase().startsWith(m.toLowerCase())) || 'Autre';
 }

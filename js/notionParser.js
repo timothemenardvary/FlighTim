@@ -177,6 +177,9 @@ export function parseNotionCSV(text, filename) {
     for (const field of Object.keys(SIMPLE_FIELDS)) {
       rec[field] = clean(row[keyFor[field]]);
     }
+    // Carrier est devenu une relation vers la base Airlines :
+    // "Air France (Flight%20Report%20Tracker/Airlines/...)" -> "Air France".
+    if (rec.carrier) rec.carrier = clean(rec.carrier.replace(/\s*\((?:https?:|[^)]*%20)[^)]*\)/g, '').split(/,\s*/)[0]);
     rec.stdAt = parseNotionDateTime(rec.std);
     rec.atdAt = parseNotionDateTime(rec.atd);
     rec.staAt = parseNotionDateTime(rec.sta);

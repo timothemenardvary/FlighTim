@@ -20,7 +20,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs/pdf.worker.min.js';
 // la dernière version (utile sur iOS où le service worker peut mettre du
 // temps à se mettre à jour) — à faire évoluer en même temps que CACHE_NAME
 // dans sw.js, les deux ne sont pas lus depuis une source commune.
-const APP_VERSION = 'v37';
+const APP_VERSION = 'v38';
 
 const viewRoot = document.getElementById('view-root');
 const headerTitle = document.getElementById('header-title');
